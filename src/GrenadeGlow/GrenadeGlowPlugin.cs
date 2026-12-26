@@ -7,12 +7,6 @@ using UnityEngine;
 
 namespace GrenadeGlow
 {
-    internal enum GlowOwner
-    {
-        Mine,
-        Everyone
-    }
-
     internal enum GlowColour
     {
         Orange,
@@ -40,7 +34,8 @@ namespace GrenadeGlow
         internal static ManualLogSource Log;
 
         internal static ConfigEntry<bool> Enabled;
-        internal static ConfigEntry<GlowOwner> Whose;
+        internal static ConfigEntry<bool> Everyone;
+        private static ConfigEntry<float> _othersRange;
         private static ConfigEntry<GlowColour> _color;
         private static ConfigEntry<Color> _customColor;
         private static ConfigEntry<bool> _rgbMode;
@@ -58,8 +53,11 @@ namespace GrenadeGlow
 
             Enabled = Config.Bind("1. General", "Glowing grenades", true,
                 "Thrown grenades glow until they go off. Applies from the next throw.");
-            Whose = Config.Bind("1. General", "Whose grenades glow", GlowOwner.Mine,
-                "Mine: only grenades you throw. Everyone: bots' and other players' grenades too.");
+            Everyone = Config.Bind("1. General", "Glow for everyone", true,
+                "Bots' and other players' grenades glow too, when they are near you. Off: only grenades you throw. Applies from the next throw.");
+            _othersRange = Config.Bind("1. General", "Range for other grenades (metres)", 25f, new ConfigDescription(
+                "How near someone else's grenade must be to glow. Your own glow at any distance.",
+                new AcceptableValueRange<float>(5f, 100f)));
 
             _throughWalls = Config.Bind("1. General", "See through walls", true,
                 "The glow shows through walls and other cover. Off: whatever hides the grenade hides the glow.");
@@ -113,7 +111,8 @@ namespace GrenadeGlow
             HaloRadius = _haloSize.Value,
             Light = _light.Value,
             ThroughWalls = _throughWalls.Value,
-            Rgb = _rgbMode.Value
+            Rgb = _rgbMode.Value,
+            OthersRange = _othersRange.Value
         };
 
         private static Color ColorOf(GlowColour colour)

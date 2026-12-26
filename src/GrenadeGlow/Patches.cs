@@ -34,12 +34,19 @@ namespace GrenadeGlow
         {
             try
             {
-                if (!GrenadeGlowPlugin.Enabled.Value || isBeingPlanted || !Wanted(profileId))
+                // Smoke already on the ground when a player joins has no thrower.
+                if (!GrenadeGlowPlugin.Enabled.Value || isBeingPlanted || string.IsNullOrEmpty(profileId))
                 {
                     return;
                 }
 
-                if (GlowEffect.Attach(__instance.gameObject, GrenadeGlowPlugin.Look, PlayerCamera) == null)
+                bool mine = IsMine(profileId);
+                if (!mine && !GrenadeGlowPlugin.Everyone.Value)
+                {
+                    return;
+                }
+
+                if (GlowEffect.Attach(__instance.gameObject, GrenadeGlowPlugin.Look, PlayerCamera, mine) == null)
                 {
                     GrenadeGlowPlugin.Log.LogWarning("Shader Hidden/Internal-Colored not found, so grenades cannot glow.");
                 }
@@ -59,19 +66,8 @@ namespace GrenadeGlow
             }
         }
 
-        private static bool Wanted(string profileId)
+        private static bool IsMine(string profileId)
         {
-            // Smoke already on the ground when a player joins has no thrower.
-            if (string.IsNullOrEmpty(profileId))
-            {
-                return false;
-            }
-
-            if (GrenadeGlowPlugin.Whose.Value == GlowOwner.Everyone)
-            {
-                return true;
-            }
-
             Player me = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance.MainPlayer : null;
             return me != null && me.ProfileId == profileId;
         }

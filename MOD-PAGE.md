@@ -6,20 +6,22 @@
   The GIFs load from this repo's main branch, so they only show once images/ is pushed.
 
   Short-description field:
-    "Your grenades glow until they go off, even through walls. Pick a colour, or go full RGB."
+    "Grenades glow until they go off, even through walls: yours at any range, everyone else's when they land near you."
 -->
 
 # Grenade Glow
 
-Your grenades glow from the moment they leave your hand until they go off, and you can see them through walls. Inspired by
-Battlefield's grenade indicator.
+Thrown grenades glow until they go off, and you can see them through walls: your own at any distance, everyone else's when
+they come near you. Inspired by Battlefield's grenade indicator.
 
 ![A thrown grenade glowing orange](https://raw.githubusercontent.com/JoelHauser/BF-nade-indicator/main/images/orange.gif)
 
 ## What it does
 
-- Every grenade you throw glows: frag, stun, smoke and gas
-- The glow shows through walls and cover, so you always know where it landed
+- Frag, stun, smoke and gas grenades all glow
+- Your own glow at any distance
+- Everyone else's glow only within 25 metres of you, so you get a warning without seeing across the map
+- The glow shows through walls and cover, so you know where it landed
 - It stops when the grenade explodes or the smoke starts
 - It fades in just after the throw, once the grenade is clear of your face
 - Far-off grenades keep a visible glow instead of shrinking to nothing
@@ -38,10 +40,11 @@ Prefer to keep the room dark? Turn Illumination off: the grenade still glows, bu
 
 ## Settings
 
-All in the F12 menu, and all but the first two change live, even on a grenade in the air:
+All in the F12 menu. The first two apply from the next throw; the rest change live, even on a grenade in the air:
 
 - **Glowing grenades**: on or off
-- **Whose grenades glow**: only yours (default), or everyone's, which shows enemy grenades too
+- **Glow for everyone**: on by default; turn it off to see only your own
+- **Range for other grenades**: 5 to 100 metres, 25 by default
 - **See through walls**: on by default
 - **Indicator colour**: orange, red, yellow, green, cyan, blue, purple, pink, white, or your own custom colour
 - **RGB mode**: off by default
