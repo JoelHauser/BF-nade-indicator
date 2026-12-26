@@ -16,6 +16,7 @@ namespace GrenadeGlow
         public bool Light;
         public bool ThroughWalls;
         public bool Rgb;
+        public float OthersRange;
     }
 
     /// <summary>
@@ -41,6 +42,9 @@ namespace GrenadeGlow
         // face: nothing shows for the first moment (seconds), then it fades in as the grenade flies off.
         private const float HiddenTime = 0.15f;
         private const float FadeTime = 0.35f;
+
+        // Metres inside the edge of the range over which someone else's grenade fades in and out.
+        private const float RangeFade = 3f;
 
         // Moves the halo in front of the model and mostly clear of the ground it rests on.
         private const float TowardsCamera = 0.08f;
@@ -75,13 +79,15 @@ namespace GrenadeGlow
         private Vector3 _scale;
         private float _radius;
         private float _thrownAt;
-        private float _fade;
+        private float _strength;
+        private bool _mine;
+        private bool _visible;
         private Transform _halo;
         private Light _light;
         private bool _failed;
 
         /// <summary>Returns null when the shader is missing, which leaves the grenade as vanilla.</summary>
-        internal static GlowEffect Attach(GameObject grenade, Func<GlowLook> look, Func<Camera> camera)
+        internal static GlowEffect Attach(GameObject grenade, Func<GlowLook> look, Func<Camera> camera, bool mine)
         {
             if (!SharedReady())
             {
@@ -96,6 +102,7 @@ namespace GrenadeGlow
             GlowEffect glow = root.AddComponent<GlowEffect>();
             glow._look = look;
             glow._camera = camera;
+            glow._mine = mine;
             glow.Build(sources, grenade.layer);
             glow.Refresh();
             return glow;
@@ -197,42 +204,6 @@ namespace GrenadeGlow
         [HideFromIl2Cpp]
         private void Refresh()
         {
-            GlowLook look = _look();
-            if (_fade < 1f)
-            {
-                float visible = Time.time - _thrownAt - HiddenTime;
-                if (visible <= 0f)
-                {
-                    return;
-                }
-
-                if (_fade == 0f)
-                {
-                    foreach (GameObject shell in _shells)
-                    {
-                        shell.SetActive(true);
-                    }
-                }
-
-                _fade = Math.Min(1f, visible / FadeTime);
-                _light.intensity = look.Brightness * _fade;
-            }
-
-            if (look != _shown)
-            {
-                Show(look);
-            }
-
-            if (look.Rgb)
-            {
-                CycleColour(look);
-            }
-
-            if (look.HaloRadius <= 0f)
-            {
-                return;
-            }
-
             Camera camera = _camera();
             if (camera == null)
             {
@@ -252,6 +223,36 @@ namespace GrenadeGlow
             float z = eye.z - centre.z;
             float distance = (float)Math.Sqrt(x * x + y * y + z * z);
 
+            GlowLook look = _look();
+            float strength = Strength(look, distance);
+            if (strength <= 0f)
+            {
+                SetVisible(false, look);
+                return;
+            }
+
+            if (look != _shown)
+            {
+                Show(look);
+            }
+
+            SetVisible(true, look);
+            if (strength != _strength)
+            {
+                _strength = strength;
+                _light.intensity = look.Brightness * strength;
+            }
+
+            if (look.Rgb)
+            {
+                CycleColour(look);
+            }
+
+            if (look.HaloRadius <= 0f)
+            {
+                return;
+            }
+
             // At most half way, so the halo never ends up behind the camera.
             float step = distance > 2f * TowardsCamera ? TowardsCamera / distance : 0.5f;
             centre.x += x * step;
@@ -260,13 +261,45 @@ namespace GrenadeGlow
             _halo.SetPositionAndRotation(centre, facing);
 
             float radius = Math.Max(look.HaloRadius, distance * MinRadiusPerMetre);
-            radius = Math.Min(radius, distance * MaxRadiusPerMetre) * _fade;
+            radius = Math.Min(radius, distance * MaxRadiusPerMetre) * strength;
             if (radius != _radius)
             {
                 // The halo's size is in metres whatever the grenade model is scaled by.
                 _radius = radius;
                 _halo.localScale = new Vector3 { x = radius / _scale.x, y = radius / _scale.y, z = radius / _scale.z };
             }
+        }
+
+        /// <summary>
+        /// 0 (hidden) to 1 (full glow). It rises just after the throw, and for someone else's grenade it
+        /// falls to nothing at the edge of the range. The player's own glow at any distance.
+        /// </summary>
+        [HideFromIl2Cpp]
+        private float Strength(GlowLook look, float distance)
+        {
+            float strength = Math.Min(1f, (Time.time - _thrownAt - HiddenTime) / FadeTime);
+            return _mine ? strength : Math.Min(strength, (look.OthersRange - distance) / RangeFade);
+        }
+
+        [HideFromIl2Cpp]
+        private void SetVisible(bool visible, GlowLook look)
+        {
+            if (visible == _visible)
+            {
+                return;
+            }
+
+            _visible = visible;
+            foreach (GameObject shell in _shells)
+            {
+                // A part of the model can be destroyed before the grenade is.
+                if (shell != null)
+                {
+                    shell.SetActive(visible);
+                }
+            }
+            _haloObject.SetActive(visible && look.HaloRadius > 0f);
+            _light.enabled = visible && look.Light;
         }
 
         /// <summary>Applies the settings. Runs on the throw and when a setting changes, not every frame.</summary>
@@ -283,10 +316,10 @@ namespace GrenadeGlow
                 _haloMaterial.SetFloat(ZTestId, depthTest);
             }
 
-            _haloObject.SetActive(look.HaloRadius > 0f);
-            _light.enabled = look.Light;
+            _haloObject.SetActive(_visible && look.HaloRadius > 0f);
+            _light.enabled = _visible && look.Light;
             _light.color = look.Color;
-            _light.intensity = look.Brightness * _fade;
+            _light.intensity = look.Brightness * _strength;
         }
 
         /// <summary>RGB mode. The materials are shared, so the first glow of a frame colours them for all.</summary>

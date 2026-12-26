@@ -75,12 +75,18 @@ namespace GrenadeGlow
         {
             try
             {
-                if (!GrenadeGlowPlugin.Enabled.Value || isBeingPlanted || !Wanted(playerRaidId))
+                if (!GrenadeGlowPlugin.Enabled.Value || isBeingPlanted)
                 {
                     return;
                 }
 
-                if (GlowEffect.Attach(__instance.gameObject, GrenadeGlowPlugin.Look, PlayerCamera) == null)
+                bool mine = IsMine(playerRaidId);
+                if (!mine && !GrenadeGlowPlugin.Everyone.Value)
+                {
+                    return;
+                }
+
+                if (GlowEffect.Attach(__instance.gameObject, GrenadeGlowPlugin.Look, PlayerCamera, mine) == null)
                 {
                     GrenadeGlowPlugin.Logger.LogWarning("Shader Hidden/Internal-Colored not found, so grenades cannot glow.");
                 }
@@ -91,13 +97,8 @@ namespace GrenadeGlow
             }
         }
 
-        private static bool Wanted(int playerRaidId)
+        private static bool IsMine(int playerRaidId)
         {
-            if (GrenadeGlowPlugin.Whose.Value == GlowOwner.Everyone)
-            {
-                return true;
-            }
-
             Player me = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance.MainPlayer : null;
             return me != null && me.RaidId == playerRaidId;
         }
