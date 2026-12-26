@@ -2,7 +2,8 @@ using System;
 using BepInEx;
 using BepInEx.Configuration;
 using BepInEx.Logging;
-using HarmonyLib;
+using BepInEx.Unity.IL2CPP;
+using SPTushonka.Reflection.Il2Cpp;
 using UnityEngine;
 
 namespace GrenadeGlow
@@ -29,15 +30,17 @@ namespace GrenadeGlow
 
     /// <summary>Thrown grenades glow until they go off. Visual only: bots do not react to it.</summary>
     [BepInPlugin(PluginGuid, PluginName, PluginVersion)]
-    public class GrenadeGlowPlugin : BaseUnityPlugin
+    public class GrenadeGlowPlugin : BasePlugin
     {
         public const string PluginGuid = "com.mybutthasarash.grenadeglow";
         public const string PluginName = "Grenade Glow";
 
         /// <summary>Must match the csproj's Version. Two places, and they have to agree.</summary>
-        public const string PluginVersion = "0.3.0";
+        public const string PluginVersion = "2.2.0";
 
-        internal static ManualLogSource Log;
+        private static readonly Color DefaultColour = new Color { r = 1f, g = 0.42f, b = 0.06f, a = 1f };
+
+        internal static ManualLogSource Logger;
 
         internal static ConfigEntry<bool> Enabled;
         internal static ConfigEntry<GlowOwner> Whose;
@@ -49,11 +52,20 @@ namespace GrenadeGlow
         private static ConfigEntry<bool> _throughWalls;
         private static GlowLook _look;
 
-        private readonly HotReloadTeardown _teardown = new HotReloadTeardown();
-
-        private void Awake()
+        public override void Load()
         {
-            Log = Logger;
+            Logger = Log;
+
+            // BepInEx 6's config has no Unity types. Same text form as BepInEx 5: RRGGBBAA hex.
+            if (!TomlTypeConverter.CanConvert(typeof(Color)))
+            {
+                TomlTypeConverter.AddConverter(typeof(Color), new TypeConverter
+                {
+                    ConvertToString = (value, type) => ColorUtility.ToHtmlStringRGBA((Color)value),
+                    ConvertToObject = (text, type) =>
+                        ColorUtility.TryParseHtmlString("#" + text.Trim().TrimStart('#'), out Color color) ? color : DefaultColour
+                });
+            }
 
             Enabled = Config.Bind("1. General", "Glowing grenades", true,
                 "Thrown grenades glow until they go off. Applies from the next throw.");
@@ -65,7 +77,7 @@ namespace GrenadeGlow
 
             _color = Config.Bind("2. Look", "Indicator colour", GlowColour.Orange,
                 "Colour of the glow. Custom uses the colour picked under Custom colour.");
-            _customColor = Config.Bind("2. Look", "Custom colour", new Color(1f, 0.42f, 0.06f, 1f),
+            _customColor = Config.Bind("2. Look", "Custom colour", DefaultColour,
                 "Used when Indicator colour is set to Custom.");
             _brightness = Config.Bind("2. Look", "Brightness", 1.5f, new ConfigDescription(
                 "How strong the glow is.", new AcceptableValueRange<float>(0.1f, 5f)));
@@ -76,32 +88,17 @@ namespace GrenadeGlow
                 "Thrown grenades light up the ground and walls near them. Off: they still glow, but cast no light.");
 
             _look = ReadLook();
-            Config.SettingChanged += OnSettingChanged;
-            _teardown.Add(() => Config.SettingChanged -= OnSettingChanged);
+            Config.SettingChanged += (sender, change) => _look = ReadLook();
 
-            Harmony harmony = new Harmony(PluginGuid);
-            _teardown.Add(GlowEffect.RemoveAll);
-            _teardown.Add(harmony.UnpatchSelf);
-            try
-            {
-                Patches.Apply(harmony);
-            }
-            catch (Exception e)
-            {
-                harmony.UnpatchSelf();
-                Logger.LogError(PluginName + " " + PluginVersion
-                                + " could not apply its patches, so the game is unmodified: " + e);
-                return;
-            }
+            Il2CppInjection.RegisterAll(typeof(GrenadeGlowPlugin).Assembly, Log);
 
-            Logger.LogInfo(PluginName + " " + PluginVersion + " loaded.");
+            if (GrenadeGlowPatch.EnableAll())
+            {
+                Log.LogInfo(PluginName + " " + PluginVersion + " loaded.");
+            }
         }
 
-        private void OnDestroy() => _teardown.Run(Logger);
-
         internal static GlowLook Look() => _look;
-
-        private static void OnSettingChanged(object sender, SettingChangedEventArgs change) => _look = ReadLook();
 
         private static GlowLook ReadLook() => new GlowLook
         {

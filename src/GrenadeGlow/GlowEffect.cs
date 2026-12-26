@@ -1,4 +1,7 @@
+using System;
 using System.Collections.Generic;
+using System.Text.RegularExpressions;
+using Il2CppInterop.Runtime.Attributes;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -19,9 +22,13 @@ namespace GrenadeGlow
     /// always faces the camera, and a small light. The first two can show through walls.
     ///
     /// Every glow shares one mesh and two materials, and only the halo is touched each frame.
+    ///
+    /// An injected IL2CPP component: nothing may escape the methods Unity calls.
     /// </summary>
-    internal sealed class GlowEffect : MonoBehaviour
+    public sealed class GlowEffect : MonoBehaviour
     {
+        public GlowEffect(IntPtr pointer) : base(pointer) { }
+
         // A grenade is a few pixels wide at 30 m, so the halo stops shrinking at this share of
         // the distance to the camera.
         private const float MinRadiusPerMetre = 0.01f;
@@ -29,7 +36,11 @@ namespace GrenadeGlow
         // Moves the halo in front of the model and mostly clear of the ground it rests on.
         private const float TowardsCamera = 0.08f;
 
-        internal static readonly List<GlowEffect> Live = new List<GlowEffect>();
+        // The glowing copy is this much larger than the part it covers, so it lies just in front of it.
+        private const float ShellScale = 1.02f;
+
+        // The models name their meshes by level of detail: weapon_grenade_rgo_LOD1.
+        private static readonly Regex LowerDetail = new Regex("_LOD[1-9]", RegexOptions.IgnoreCase);
 
         private static readonly int ColorId = Shader.PropertyToID("_Color");
         private static readonly int ZTestId = Shader.PropertyToID("_ZTest");
@@ -40,8 +51,8 @@ namespace GrenadeGlow
         private static Mesh _haloMesh;
         private static GlowLook _materialLook;
 
-        private System.Func<GlowLook> _look;
-        private System.Func<Camera> _camera;
+        private Func<GlowLook> _look;
+        private Func<Camera> _camera;
         private GlowLook _shown;
         private Camera _lastCamera;
         private Transform _cameraTransform;
@@ -51,9 +62,10 @@ namespace GrenadeGlow
         private float _radius;
         private Transform _halo;
         private Light _light;
+        private bool _failed;
 
         /// <summary>Returns null when the shader is missing, which leaves the grenade as vanilla.</summary>
-        internal static GlowEffect Attach(GameObject grenade, System.Func<GlowLook> look, System.Func<Camera> camera)
+        internal static GlowEffect Attach(GameObject grenade, Func<GlowLook> look, Func<Camera> camera)
         {
             if (!SharedReady())
             {
@@ -69,31 +81,12 @@ namespace GrenadeGlow
             glow._look = look;
             glow._camera = camera;
             glow.Build(sources, grenade.layer);
-            glow.LateUpdate();
+            glow.Refresh();
             return glow;
         }
 
-        internal static void RemoveAll()
-        {
-            foreach (GlowEffect glow in Live.ToArray())
-            {
-                if (glow != null)
-                {
-                    Destroy(glow.gameObject);
-                }
-            }
-
-            Destroy(_shellMaterial);
-            Destroy(_haloMaterial);
-            Destroy(_haloMesh);
-        }
-
-        private void Awake() => Live.Add(this);
-
         private void OnDestroy()
         {
-            Live.Remove(this);
-
             // The shells hang on the model's own parts, so they outlive this object on a smoke
             // grenade, which stays in the world after it goes off.
             foreach (GameObject shell in _shells)
@@ -121,12 +114,13 @@ namespace GrenadeGlow
 
             _shellMaterial = Additive(shader);
             _haloMaterial = Additive(shader);
-            _haloMaterial.SetInt("_Cull", (int)CullMode.Off);
+            _haloMaterial.SetFloat("_Cull", (int)CullMode.Off);
             _haloMesh = HaloMesh();
             _materialLook = null;
             return true;
         }
 
+        [HideFromIl2Cpp]
         private void Build(List<MeshRenderer> sources, int layer)
         {
             foreach (MeshRenderer source in sources)
@@ -140,6 +134,10 @@ namespace GrenadeGlow
 
                 GameObject shell = Drawable("GrenadeGlowShell", source.transform, source.gameObject.layer, mesh);
                 shell.GetComponent<MeshRenderer>().sharedMaterials = materials;
+                Vector3 middle = mesh.bounds.center;
+                const float Back = 1f - ShellScale;
+                shell.transform.localScale = new Vector3(ShellScale, ShellScale, ShellScale);
+                shell.transform.localPosition = new Vector3(middle.x * Back, middle.y * Back, middle.z * Back);
                 _shells.Add(shell);
             }
 
@@ -158,6 +156,25 @@ namespace GrenadeGlow
         }
 
         private void LateUpdate()
+        {
+            if (_failed)
+            {
+                return;
+            }
+
+            try
+            {
+                Refresh();
+            }
+            catch (Exception e)
+            {
+                _failed = true;
+                GrenadeGlowPlugin.Logger.LogError("The glow on a grenade stopped updating: " + e);
+            }
+        }
+
+        [HideFromIl2Cpp]
+        private void Refresh()
         {
             GlowLook look = _look();
             if (look != _shown)
@@ -187,7 +204,7 @@ namespace GrenadeGlow
             float x = eye.x - centre.x;
             float y = eye.y - centre.y;
             float z = eye.z - centre.z;
-            float distance = (float)System.Math.Sqrt(x * x + y * y + z * z);
+            float distance = (float)Math.Sqrt(x * x + y * y + z * z);
 
             // At most half way, so the halo never ends up behind the camera.
             float step = distance > 2f * TowardsCamera ? TowardsCamera / distance : 0.5f;
@@ -196,7 +213,7 @@ namespace GrenadeGlow
             centre.z += z * step;
             _halo.SetPositionAndRotation(centre, facing);
 
-            float radius = System.Math.Max(look.HaloRadius, distance * MinRadiusPerMetre);
+            float radius = Math.Max(look.HaloRadius, distance * MinRadiusPerMetre);
             if (radius != _radius)
             {
                 // The halo's size is in metres whatever the grenade model is scaled by.
@@ -206,6 +223,7 @@ namespace GrenadeGlow
         }
 
         /// <summary>Applies the settings. Runs on the throw and when a setting changes, not every frame.</summary>
+        [HideFromIl2Cpp]
         private void Show(GlowLook look)
         {
             _shown = look;
@@ -235,25 +253,12 @@ namespace GrenadeGlow
         /// <summary>The parts of the model that are drawn, at the closest level of detail only.</summary>
         private static List<MeshRenderer> ModelRenderers(GameObject grenade)
         {
-            HashSet<Renderer> lower = new HashSet<Renderer>();
-            foreach (LODGroup group in grenade.GetComponentsInChildren<LODGroup>())
-            {
-                LOD[] lods = group.GetLODs();
-                for (int i = 1; i < lods.Length; i++)
-                {
-                    lower.UnionWith(lods[i].renderers);
-                }
-                if (lods.Length > 0)
-                {
-                    lower.ExceptWith(lods[0].renderers);
-                }
-            }
-
             List<MeshRenderer> found = new List<MeshRenderer>();
             foreach (MeshRenderer renderer in grenade.GetComponentsInChildren<MeshRenderer>())
             {
                 MeshFilter filter = renderer.GetComponent<MeshFilter>();
-                if (renderer.enabled && !lower.Contains(renderer) && filter != null && filter.sharedMesh != null
+                if (renderer.enabled && filter != null && filter.sharedMesh != null
+                    && !LowerDetail.IsMatch(filter.sharedMesh.name)
                     && renderer.shadowCastingMode != ShadowCastingMode.ShadowsOnly)
                 {
                     found.Add(renderer);
@@ -296,10 +301,10 @@ namespace GrenadeGlow
         private static Material Additive(Shader shader)
         {
             Material material = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
-            material.SetInt("_SrcBlend", (int)BlendMode.One);
-            material.SetInt("_DstBlend", (int)BlendMode.One);
-            material.SetInt("_ZWrite", 0);
-            material.SetInt("_Cull", (int)CullMode.Back);
+            material.SetFloat("_SrcBlend", (int)BlendMode.One);
+            material.SetFloat("_DstBlend", (int)BlendMode.One);
+            material.SetFloat("_ZWrite", 0);
+            material.SetFloat("_Cull", (int)CullMode.Back);
             material.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
             return material;
         }
@@ -333,9 +338,9 @@ namespace GrenadeGlow
             }
 
             Mesh mesh = new Mesh { name = "GrenadeGlowHalo", hideFlags = HideFlags.HideAndDontSave };
-            mesh.SetVertices(vertices);
-            mesh.SetColors(colors);
-            mesh.SetTriangles(triangles, 0);
+            mesh.vertices = vertices.ToArray();
+            mesh.colors = colors.ToArray();
+            mesh.triangles = triangles.ToArray();
             mesh.RecalculateBounds();
             return mesh;
         }
