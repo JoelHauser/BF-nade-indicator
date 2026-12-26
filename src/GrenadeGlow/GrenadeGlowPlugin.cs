@@ -36,7 +36,7 @@ namespace GrenadeGlow
         public const string PluginName = "Grenade Glow";
 
         /// <summary>Must match the csproj's Version. Two places, and they have to agree.</summary>
-        public const string PluginVersion = "2.2.0";
+        public const string PluginVersion = "2.3.0";
 
         private static readonly Color DefaultColour = new Color { r = 1f, g = 0.42f, b = 0.06f, a = 1f };
 
@@ -46,6 +46,7 @@ namespace GrenadeGlow
         internal static ConfigEntry<GlowOwner> Whose;
         private static ConfigEntry<GlowColour> _color;
         private static ConfigEntry<Color> _customColor;
+        private static ConfigEntry<bool> _rgbMode;
         private static ConfigEntry<float> _brightness;
         private static ConfigEntry<float> _haloSize;
         private static ConfigEntry<bool> _light;
@@ -79,6 +80,8 @@ namespace GrenadeGlow
                 "Colour of the glow. Custom uses the colour picked under Custom colour.");
             _customColor = Config.Bind("2. Look", "Custom colour", DefaultColour,
                 "Used when Indicator colour is set to Custom.");
+            _rgbMode = Config.Bind("2. Look", "RGB mode", false,
+                "The glow runs quickly through every colour until the grenade goes off. Overrides Indicator colour.");
             _brightness = Config.Bind("2. Look", "Brightness", 1.5f, new ConfigDescription(
                 "How strong the glow is.", new AcceptableValueRange<float>(0.1f, 5f)));
             _haloSize = Config.Bind("2. Look", "Halo size (metres)", 0.18f, new ConfigDescription(
@@ -106,7 +109,8 @@ namespace GrenadeGlow
             Brightness = _brightness.Value,
             HaloRadius = _haloSize.Value,
             Light = _light.Value,
-            ThroughWalls = _throughWalls.Value
+            ThroughWalls = _throughWalls.Value,
+            Rgb = _rgbMode.Value
         };
 
         private static Color ColorOf(GlowColour colour)
