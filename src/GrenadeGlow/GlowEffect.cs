@@ -12,6 +12,7 @@ namespace GrenadeGlow
         public float HaloRadius;
         public bool Light;
         public bool ThroughWalls;
+        public bool Rgb;
     }
 
     /// <summary>
@@ -31,6 +32,9 @@ namespace GrenadeGlow
 
         internal static readonly List<GlowEffect> Live = new List<GlowEffect>();
 
+        // Seconds for RGB mode to go once through every colour: a few times on a normal fuse.
+        private const float RgbCycle = 1f;
+
         private static readonly int ColorId = Shader.PropertyToID("_Color");
         private static readonly int ZTestId = Shader.PropertyToID("_ZTest");
 
@@ -39,6 +43,8 @@ namespace GrenadeGlow
         private static Material _haloMaterial;
         private static Mesh _haloMesh;
         private static GlowLook _materialLook;
+        private static Color _rgb;
+        private static int _rgbFrame = -1;
 
         private System.Func<GlowLook> _look;
         private System.Func<Camera> _camera;
@@ -165,6 +171,11 @@ namespace GrenadeGlow
                 Show(look);
             }
 
+            if (look.Rgb)
+            {
+                CycleColour(look);
+            }
+
             if (look.HaloRadius <= 0f)
             {
                 return;
@@ -212,16 +223,8 @@ namespace GrenadeGlow
             if (look != _materialLook)
             {
                 _materialLook = look;
-                Color glow = new Color
-                {
-                    r = look.Color.r * look.Brightness,
-                    g = look.Color.g * look.Brightness,
-                    b = look.Color.b * look.Brightness,
-                    a = 1f
-                };
                 float depthTest = (float)(look.ThroughWalls ? CompareFunction.Always : CompareFunction.LessEqual);
-                _shellMaterial.SetColor(ColorId, glow);
-                _haloMaterial.SetColor(ColorId, glow);
+                PaintMaterials(look.Color, look.Brightness);
                 _shellMaterial.SetFloat(ZTestId, depthTest);
                 _haloMaterial.SetFloat(ZTestId, depthTest);
             }
@@ -230,6 +233,45 @@ namespace GrenadeGlow
             _light.enabled = look.Light;
             _light.color = look.Color;
             _light.intensity = look.Brightness;
+        }
+
+        /// <summary>RGB mode. The materials are shared, so the first glow of a frame colours them for all.</summary>
+        private void CycleColour(GlowLook look)
+        {
+            int frame = Time.frameCount;
+            if (frame != _rgbFrame)
+            {
+                _rgbFrame = frame;
+                _rgb = Rainbow(Time.time % RgbCycle / RgbCycle);
+                PaintMaterials(_rgb, look.Brightness);
+            }
+
+            if (look.Light)
+            {
+                _light.color = _rgb;
+            }
+        }
+
+        private static void PaintMaterials(Color colour, float brightness)
+        {
+            Color glow = new Color { r = colour.r * brightness, g = colour.g * brightness, b = colour.b * brightness, a = 1f };
+            _shellMaterial.SetColor(ColorId, glow);
+            _haloMaterial.SetColor(ColorId, glow);
+        }
+
+        /// <summary>The full-strength colour at this point of the colour wheel, 0 to 1 from red back to red.</summary>
+        private static Color Rainbow(float hue) => new Color
+        {
+            r = Channel(hue * 6f),
+            g = Channel(hue * 6f + 4f),
+            b = Channel(hue * 6f + 2f),
+            a = 1f
+        };
+
+        private static float Channel(float sixth)
+        {
+            float level = System.Math.Abs(sixth % 6f - 3f) - 1f;
+            return level < 0f ? 0f : level > 1f ? 1f : level;
         }
 
         /// <summary>The parts of the model that are drawn, at the closest level of detail only.</summary>
