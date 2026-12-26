@@ -1,0 +1,343 @@
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace GrenadeGlow
+{
+    /// <summary>What the glow looks like. A new one is made only when a setting changes.</summary>
+    internal sealed class GlowLook
+    {
+        public Color Color;
+        public float Brightness;
+        public float HaloRadius;
+        public bool Light;
+        public bool ThroughWalls;
+    }
+
+    /// <summary>
+    /// The glow on one thrown grenade: its model drawn again in glowing colour, a soft halo that
+    /// always faces the camera, and a small light. The first two can show through walls.
+    ///
+    /// Every glow shares one mesh and two materials, and only the halo is touched each frame.
+    /// </summary>
+    internal sealed class GlowEffect : MonoBehaviour
+    {
+        // A grenade is a few pixels wide at 30 m, so the halo stops shrinking at this share of
+        // the distance to the camera.
+        private const float MinRadiusPerMetre = 0.01f;
+
+        // Moves the halo in front of the model and mostly clear of the ground it rests on.
+        private const float TowardsCamera = 0.08f;
+
+        internal static readonly List<GlowEffect> Live = new List<GlowEffect>();
+
+        private static readonly int ColorId = Shader.PropertyToID("_Color");
+        private static readonly int ZTestId = Shader.PropertyToID("_ZTest");
+
+        private readonly List<GameObject> _shells = new List<GameObject>();
+        private static Material _shellMaterial;
+        private static Material _haloMaterial;
+        private static Mesh _haloMesh;
+        private static GlowLook _materialLook;
+
+        private System.Func<GlowLook> _look;
+        private System.Func<Camera> _camera;
+        private GlowLook _shown;
+        private Camera _lastCamera;
+        private Transform _cameraTransform;
+        private Transform _centre;
+        private GameObject _haloObject;
+        private Vector3 _scale;
+        private float _radius;
+        private Transform _halo;
+        private Light _light;
+
+        /// <summary>Returns null when the shader is missing, which leaves the grenade as vanilla.</summary>
+        internal static GlowEffect Attach(GameObject grenade, System.Func<GlowLook> look, System.Func<Camera> camera)
+        {
+            if (!SharedReady())
+            {
+                return null;
+            }
+
+            List<MeshRenderer> sources = ModelRenderers(grenade);
+            GameObject root = new GameObject("GrenadeGlow");
+            root.transform.SetParent(grenade.transform, false);
+            root.transform.position = Centre(grenade, sources);
+
+            GlowEffect glow = root.AddComponent<GlowEffect>();
+            glow._look = look;
+            glow._camera = camera;
+            glow.Build(sources, grenade.layer);
+            glow.LateUpdate();
+            return glow;
+        }
+
+        internal static void RemoveAll()
+        {
+            foreach (GlowEffect glow in Live.ToArray())
+            {
+                if (glow != null)
+                {
+                    Destroy(glow.gameObject);
+                }
+            }
+
+            Destroy(_shellMaterial);
+            Destroy(_haloMaterial);
+            Destroy(_haloMesh);
+        }
+
+        private void Awake() => Live.Add(this);
+
+        private void OnDestroy()
+        {
+            Live.Remove(this);
+
+            // The shells hang on the model's own parts, so they outlive this object on a smoke
+            // grenade, which stays in the world after it goes off.
+            foreach (GameObject shell in _shells)
+            {
+                if (shell != null)
+                {
+                    Destroy(shell);
+                }
+            }
+        }
+
+        /// <summary>Makes what all glows share on the first throw. False when the shader is missing.</summary>
+        private static bool SharedReady()
+        {
+            if (_haloMesh != null)
+            {
+                return true;
+            }
+
+            Shader shader = Shader.Find("Hidden/Internal-Colored");
+            if (shader == null)
+            {
+                return false;
+            }
+
+            _shellMaterial = Additive(shader);
+            _haloMaterial = Additive(shader);
+            _haloMaterial.SetInt("_Cull", (int)CullMode.Off);
+            _haloMesh = HaloMesh();
+            _materialLook = null;
+            return true;
+        }
+
+        private void Build(List<MeshRenderer> sources, int layer)
+        {
+            foreach (MeshRenderer source in sources)
+            {
+                Mesh mesh = source.GetComponent<MeshFilter>().sharedMesh;
+                Material[] materials = new Material[mesh.subMeshCount];
+                for (int i = 0; i < materials.Length; i++)
+                {
+                    materials[i] = _shellMaterial;
+                }
+
+                GameObject shell = Drawable("GrenadeGlowShell", source.transform, source.gameObject.layer, mesh);
+                shell.GetComponent<MeshRenderer>().sharedMaterials = materials;
+                _shells.Add(shell);
+            }
+
+            _centre = transform;
+            _scale = _centre.lossyScale;
+
+            _haloObject = Drawable("Halo", _centre, layer, _haloMesh);
+            _haloObject.GetComponent<MeshRenderer>().sharedMaterial = _haloMaterial;
+            _haloObject.SetActive(false);
+            _halo = _haloObject.transform;
+
+            _light = gameObject.AddComponent<Light>();
+            _light.type = LightType.Point;
+            _light.shadows = LightShadows.None;
+            _light.range = 2.5f;
+        }
+
+        private void LateUpdate()
+        {
+            GlowLook look = _look();
+            if (look != _shown)
+            {
+                Show(look);
+            }
+
+            if (look.HaloRadius <= 0f)
+            {
+                return;
+            }
+
+            Camera camera = _camera();
+            if (camera == null)
+            {
+                return;
+            }
+
+            if (!ReferenceEquals(camera, _lastCamera))
+            {
+                _lastCamera = camera;
+                _cameraTransform = camera.transform;
+            }
+
+            _cameraTransform.GetPositionAndRotation(out Vector3 eye, out Quaternion facing);
+            Vector3 centre = _centre.position;
+            float x = eye.x - centre.x;
+            float y = eye.y - centre.y;
+            float z = eye.z - centre.z;
+            float distance = (float)System.Math.Sqrt(x * x + y * y + z * z);
+
+            // At most half way, so the halo never ends up behind the camera.
+            float step = distance > 2f * TowardsCamera ? TowardsCamera / distance : 0.5f;
+            centre.x += x * step;
+            centre.y += y * step;
+            centre.z += z * step;
+            _halo.SetPositionAndRotation(centre, facing);
+
+            float radius = System.Math.Max(look.HaloRadius, distance * MinRadiusPerMetre);
+            if (radius != _radius)
+            {
+                // The halo's size is in metres whatever the grenade model is scaled by.
+                _radius = radius;
+                _halo.localScale = new Vector3 { x = radius / _scale.x, y = radius / _scale.y, z = radius / _scale.z };
+            }
+        }
+
+        /// <summary>Applies the settings. Runs on the throw and when a setting changes, not every frame.</summary>
+        private void Show(GlowLook look)
+        {
+            _shown = look;
+            if (look != _materialLook)
+            {
+                _materialLook = look;
+                Color glow = new Color
+                {
+                    r = look.Color.r * look.Brightness,
+                    g = look.Color.g * look.Brightness,
+                    b = look.Color.b * look.Brightness,
+                    a = 1f
+                };
+                float depthTest = (float)(look.ThroughWalls ? CompareFunction.Always : CompareFunction.LessEqual);
+                _shellMaterial.SetColor(ColorId, glow);
+                _haloMaterial.SetColor(ColorId, glow);
+                _shellMaterial.SetFloat(ZTestId, depthTest);
+                _haloMaterial.SetFloat(ZTestId, depthTest);
+            }
+
+            _haloObject.SetActive(look.HaloRadius > 0f);
+            _light.enabled = look.Light;
+            _light.color = look.Color;
+            _light.intensity = look.Brightness;
+        }
+
+        /// <summary>The parts of the model that are drawn, at the closest level of detail only.</summary>
+        private static List<MeshRenderer> ModelRenderers(GameObject grenade)
+        {
+            HashSet<Renderer> lower = new HashSet<Renderer>();
+            foreach (LODGroup group in grenade.GetComponentsInChildren<LODGroup>())
+            {
+                LOD[] lods = group.GetLODs();
+                for (int i = 1; i < lods.Length; i++)
+                {
+                    lower.UnionWith(lods[i].renderers);
+                }
+                if (lods.Length > 0)
+                {
+                    lower.ExceptWith(lods[0].renderers);
+                }
+            }
+
+            List<MeshRenderer> found = new List<MeshRenderer>();
+            foreach (MeshRenderer renderer in grenade.GetComponentsInChildren<MeshRenderer>())
+            {
+                MeshFilter filter = renderer.GetComponent<MeshFilter>();
+                if (renderer.enabled && !lower.Contains(renderer) && filter != null && filter.sharedMesh != null
+                    && renderer.shadowCastingMode != ShadowCastingMode.ShadowsOnly)
+                {
+                    found.Add(renderer);
+                }
+            }
+            return found;
+        }
+
+        private static Vector3 Centre(GameObject grenade, List<MeshRenderer> renderers)
+        {
+            if (renderers.Count == 0)
+            {
+                return grenade.transform.position;
+            }
+
+            Bounds bounds = renderers[0].bounds;
+            foreach (MeshRenderer renderer in renderers)
+            {
+                bounds.Encapsulate(renderer.bounds);
+            }
+            return bounds.center;
+        }
+
+        private static GameObject Drawable(string name, Transform parent, int layer, Mesh mesh)
+        {
+            GameObject go = new GameObject(name) { layer = layer };
+            go.transform.SetParent(parent, false);
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            MeshRenderer renderer = go.AddComponent<MeshRenderer>();
+            renderer.shadowCastingMode = ShadowCastingMode.Off;
+            renderer.receiveShadows = false;
+
+            // Otherwise the engine skips it as soon as a wall hides the grenade.
+            renderer.allowOcclusionWhenDynamic = false;
+            renderer.lightProbeUsage = LightProbeUsage.Off;
+            renderer.reflectionProbeUsage = ReflectionProbeUsage.Off;
+            return go;
+        }
+
+        private static Material Additive(Shader shader)
+        {
+            Material material = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
+            material.SetInt("_SrcBlend", (int)BlendMode.One);
+            material.SetInt("_DstBlend", (int)BlendMode.One);
+            material.SetInt("_ZWrite", 0);
+            material.SetInt("_Cull", (int)CullMode.Back);
+            material.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+            return material;
+        }
+
+        /// <summary>A flat disc, radius 1, brightest in the middle and fading to nothing at the rim.</summary>
+        private static Mesh HaloMesh()
+        {
+            const int Rings = 12;
+            const int Segments = 32;
+
+            List<Vector3> vertices = new List<Vector3>();
+            List<Color> colors = new List<Color>();
+            List<int> triangles = new List<int>();
+            for (int ring = 0; ring <= Rings; ring++)
+            {
+                float r = (float)ring / Rings;
+                float fade = (1f - r) * (1f - r) * (1f - r) * 0.6f;
+                for (int s = 0; s < Segments; s++)
+                {
+                    float angle = s * Mathf.PI * 2f / Segments;
+                    vertices.Add(new Vector3(Mathf.Cos(angle) * r, Mathf.Sin(angle) * r, 0f));
+                    colors.Add(new Color(fade, fade, fade, 1f));
+
+                    if (ring < Rings)
+                    {
+                        int a = ring * Segments + s;
+                        int b = ring * Segments + (s + 1) % Segments;
+                        triangles.AddRange(new[] { a, a + Segments, b, b, a + Segments, b + Segments });
+                    }
+                }
+            }
+
+            Mesh mesh = new Mesh { name = "GrenadeGlowHalo", hideFlags = HideFlags.HideAndDontSave };
+            mesh.SetVertices(vertices);
+            mesh.SetColors(colors);
+            mesh.SetTriangles(triangles, 0);
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+    }
+}
