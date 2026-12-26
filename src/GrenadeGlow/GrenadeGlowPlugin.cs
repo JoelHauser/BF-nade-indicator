@@ -36,7 +36,7 @@ namespace GrenadeGlow
         public const string PluginName = "Grenade Glow";
 
         /// <summary>Must match the csproj's Version. Two places, and they have to agree.</summary>
-        public const string PluginVersion = "2.3.0";
+        public const string PluginVersion = "1.0.0";
 
         private static readonly Color DefaultColour = new Color { r = 1f, g = 0.42f, b = 0.06f, a = 1f };
 

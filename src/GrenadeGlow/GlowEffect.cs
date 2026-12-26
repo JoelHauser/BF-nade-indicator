@@ -34,6 +34,14 @@ namespace GrenadeGlow
         // the distance to the camera.
         private const float MinRadiusPerMetre = 0.01f;
 
+        // Up close the halo is held to this share of the distance, so it never fills the screen.
+        private const float MaxRadiusPerMetre = 0.15f;
+
+        // A grenade leaves the hand right in front of the eyes, where the glow would flash in the player's
+        // face: nothing shows for the first moment (seconds), then it fades in as the grenade flies off.
+        private const float HiddenTime = 0.15f;
+        private const float FadeTime = 0.35f;
+
         // Moves the halo in front of the model and mostly clear of the ground it rests on.
         private const float TowardsCamera = 0.08f;
 
@@ -66,6 +74,8 @@ namespace GrenadeGlow
         private GameObject _haloObject;
         private Vector3 _scale;
         private float _radius;
+        private float _thrownAt;
+        private float _fade;
         private Transform _halo;
         private Light _light;
         private bool _failed;
@@ -144,6 +154,7 @@ namespace GrenadeGlow
                 const float Back = 1f - ShellScale;
                 shell.transform.localScale = new Vector3(ShellScale, ShellScale, ShellScale);
                 shell.transform.localPosition = new Vector3(middle.x * Back, middle.y * Back, middle.z * Back);
+                shell.SetActive(false);
                 _shells.Add(shell);
             }
 
@@ -154,11 +165,15 @@ namespace GrenadeGlow
             _haloObject.GetComponent<MeshRenderer>().sharedMaterial = _haloMaterial;
             _haloObject.SetActive(false);
             _halo = _haloObject.transform;
+            _halo.localScale = new Vector3();
 
             _light = gameObject.AddComponent<Light>();
             _light.type = LightType.Point;
             _light.shadows = LightShadows.None;
             _light.range = 2.5f;
+            _light.enabled = false;
+
+            _thrownAt = Time.time;
         }
 
         private void LateUpdate()
@@ -183,6 +198,26 @@ namespace GrenadeGlow
         private void Refresh()
         {
             GlowLook look = _look();
+            if (_fade < 1f)
+            {
+                float visible = Time.time - _thrownAt - HiddenTime;
+                if (visible <= 0f)
+                {
+                    return;
+                }
+
+                if (_fade == 0f)
+                {
+                    foreach (GameObject shell in _shells)
+                    {
+                        shell.SetActive(true);
+                    }
+                }
+
+                _fade = Math.Min(1f, visible / FadeTime);
+                _light.intensity = look.Brightness * _fade;
+            }
+
             if (look != _shown)
             {
                 Show(look);
@@ -225,6 +260,7 @@ namespace GrenadeGlow
             _halo.SetPositionAndRotation(centre, facing);
 
             float radius = Math.Max(look.HaloRadius, distance * MinRadiusPerMetre);
+            radius = Math.Min(radius, distance * MaxRadiusPerMetre) * _fade;
             if (radius != _radius)
             {
                 // The halo's size is in metres whatever the grenade model is scaled by.
@@ -250,7 +286,7 @@ namespace GrenadeGlow
             _haloObject.SetActive(look.HaloRadius > 0f);
             _light.enabled = look.Light;
             _light.color = look.Color;
-            _light.intensity = look.Brightness;
+            _light.intensity = look.Brightness * _fade;
         }
 
         /// <summary>RGB mode. The materials are shared, so the first glow of a frame colours them for all.</summary>
